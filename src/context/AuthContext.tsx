@@ -1,17 +1,18 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { 
-  AdminUser, 
-  loginAdmin, 
-  registerAdmin, 
-  resetAdminPassword, 
-  loginLocalAdmin, 
+import {
+  AdminUser,
+  loginAdmin,
+  registerAdmin,
+  resetAdminPassword,
+  loginLocalAdmin,
   loginWithGoogle,
-  logoutAdmin, 
-  subscribeToAuthChanges 
+  logoutAdmin,
+  subscribeToAuthChanges,
 } from '../firebase/auth';
 
 interface AuthContextType {
   user: AdminUser | null;
+  authReady: boolean;
   loading: boolean;
   login: (email: string, pass: string) => Promise<void>;
   register: (email: string, pass: string) => Promise<void>;
@@ -34,11 +35,13 @@ const getInitialAdminUser = (): AdminUser | null => {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AdminUser | null>(() => getInitialAdminUser());
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
-    const unsubscribe = subscribeToAuthChanges((adminUser) => {
+    const unsubscribe = subscribeToAuthChanges((adminUser, ready) => {
       setUser(adminUser);
+      if (ready) setAuthReady(true);
       setLoading(false);
     });
     return () => unsubscribe();
@@ -99,7 +102,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, loginGoogle, resetPassword, loginLocal, logout }}>
+    <AuthContext.Provider
+      value={{ user, authReady, loading, login, register, loginGoogle, resetPassword, loginLocal, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );

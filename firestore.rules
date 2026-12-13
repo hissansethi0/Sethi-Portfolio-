@@ -1,0 +1,329 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'hissansethi0@gmail.com'
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // =========================================================
+    // VALIDATION BLUEPRINTS (Synced with firebase-blueprint.json)
+    // =========================================================
+    function isValidProfileData(data) {
+      return data.keys().hasAll([
+          'name', 'title', 'status', 'location', 'bio', 'philosophy',
+          'email', 'whatsapp', 'linkedin', 'github', 'avatarUrl',
+          'availableForWork', 'introHighlight'
+        ])
+        && data.keys().hasOnly([
+          'name', 'title', 'status', 'location', 'bio', 'philosophy',
+          'email', 'whatsapp', 'linkedin', 'github', 'avatarUrl',
+          'aboutPicUrl', 'availableForWork', 'introHighlight', 'updatedAt'
+        ])
+        && isBoundedString(data.name, 1, 100)
+        && isBoundedString(data.title, 1, 120)
+        && isBoundedString(data.status, 1, 80)
+        && isBoundedString(data.location, 1, 120)
+        && isBoundedString(data.bio, 0, 2000)
+        && isBoundedString(data.philosophy, 0, 1000)
+        && isBoundedString(data.email, 0, 160)
+        && isBoundedString(data.whatsapp, 0, 40)
+        && isBoundedString(data.linkedin, 0, 300)
+        && isBoundedString(data.github, 0, 300)
+        && isBoundedString(data.avatarUrl, 0, 1000)
+        && (!('aboutPicUrl' in data) || isBoundedString(data.aboutPicUrl, 0, 1000))
+        && data.availableForWork is bool
+        && isBoundedString(data.introHighlight, 0, 500)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPortfolioSettings(data) {
+      return data.keys().hasAll([
+          'allowDirectMessages', 'displayFeaturedOnlyByDefault',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset'
+        ])
+        && data.keys().hasOnly([
+          'allowDirectMessages', 'displayFeaturedOnlyByDefault',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset', 'updatedAt'
+        ])
+        && data.allowDirectMessages is bool
+        && data.displayFeaturedOnlyByDefault is bool
+        && isBoundedString(data.cloudinaryCloudName, 0, 100)
+        && isBoundedString(data.cloudinaryUploadPreset, 0, 100)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'image', 'technologies',
+          'category', 'liveUrl', 'githubUrl', 'featured', 'order', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subtitle', 'description', 'longDescription',
+          'image', 'technologies', 'category', 'liveUrl', 'githubUrl',
+          'featured', 'order', 'createdAt', 'screenshots', 'features', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isBoundedString(data.title, 1, 150)
+        && (!('subtitle' in data) || isBoundedString(data.subtitle, 0, 200))
+        && isBoundedString(data.description, 0, 1500)
+        && (!('longDescription' in data) || isBoundedString(data.longDescription, 0, 5000))
+        && isBoundedString(data.image, 0, 1000)
+        && isBoundedStringList(data.technologies, 30)
+        && isBoundedString(data.category, 1, 80)
+        && isBoundedString(data.liveUrl, 0, 500)
+        && isBoundedString(data.githubUrl, 0, 500)
+        && data.featured is bool
+        && data.order is number
+        && isBoundedString(data.createdAt, 1, 40)
+        && (!('screenshots' in data) || isBoundedStringList(data.screenshots, 10))
+        && (!('features' in data) || isBoundedStringList(data.features, 20))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidSkill(data) {
+      return data.keys().hasAll(['id', 'name', 'category'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'proficiency', 'iconName', 'description'])
+        && isValidId(data.id)
+        && isBoundedString(data.name, 1, 100)
+        && data.category in ['Frontend', 'Backend', 'Database', 'Tools', 'Deployment', 'Other']
+        && (!('proficiency' in data) || (data.proficiency is number && data.proficiency >= 0 && data.proficiency <= 100))
+        && (!('iconName' in data) || isBoundedString(data.iconName, 0, 60))
+        && (!('description' in data) || isBoundedString(data.description, 0, 500));
+    }
+
+    function isValidExperience(data) {
+      return data.keys().hasAll([
+          'id', 'position', 'company', 'description',
+          'startDate', 'endDate', 'current', 'technologies'
+        ])
+        && data.keys().hasOnly([
+          'id', 'position', 'company', 'description',
+          'startDate', 'endDate', 'current', 'technologies'
+        ])
+        && isValidId(data.id)
+        && isBoundedString(data.position, 1, 150)
+        && isBoundedString(data.company, 1, 150)
+        && isBoundedString(data.description, 0, 2000)
+        && isBoundedString(data.startDate, 1, 60)
+        && isBoundedString(data.endDate, 0, 60)
+        && data.current is bool
+        && isBoundedStringList(data.technologies, 20);
+    }
+
+    function isValidEducation(data) {
+      return data.keys().hasAll([
+          'id', 'institution', 'degree', 'field',
+          'startYear', 'endYear', 'current'
+        ])
+        && data.keys().hasOnly([
+          'id', 'institution', 'degree', 'field',
+          'startYear', 'endYear', 'current', 'description'
+        ])
+        && isValidId(data.id)
+        && isBoundedString(data.institution, 1, 200)
+        && isBoundedString(data.degree, 1, 150)
+        && isBoundedString(data.field, 1, 150)
+        && isBoundedString(data.startYear, 1, 20)
+        && isBoundedString(data.endYear, 0, 20)
+        && data.current is bool
+        && (!('description' in data) || isBoundedString(data.description, 0, 1000));
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'name', 'email', 'subject', 'message', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.email, 3, 160)
+        && isBoundedString(data.subject, 1, 200)
+        && isBoundedString(data.message, 1, 3000)
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    // =========================================================
+    // COLLECTION MATCH BLOCKS
+    // =========================================================
+
+    // Connection diagnostic check
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // Singleton Profile & Settings
+    match /portfolio/profile {
+      allow get: if true;
+      allow list, delete: if false;
+      allow create: if isAdmin()
+        && isValidProfileData(incoming())
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isAdmin()
+        && isValidProfileData(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'title', 'status', 'location', 'bio', 'philosophy',
+          'email', 'whatsapp', 'linkedin', 'github', 'avatarUrl',
+          'aboutPicUrl', 'availableForWork', 'introHighlight', 'updatedAt'
+        ])
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+    }
+
+    match /portfolio/settings {
+      allow get: if true;
+      allow list, delete: if false;
+      allow create: if isAdmin()
+        && isValidPortfolioSettings(incoming())
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isAdmin()
+        && isValidPortfolioSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'allowDirectMessages', 'displayFeaturedOnlyByDefault',
+          'cloudinaryCloudName', 'cloudinaryUploadPreset', 'updatedAt'
+        ])
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+    }
+
+    // Projects
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == projectId
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isAdmin()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'description', 'longDescription',
+          'image', 'technologies', 'category', 'liveUrl', 'githubUrl',
+          'featured', 'order', 'screenshots', 'features', 'updatedAt'
+        ])
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow delete: if isAdmin() && isValidId(projectId);
+    }
+
+    // Skills
+    match /skills/{skillId} {
+      allow get: if isValidId(skillId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(skillId)
+        && isValidSkill(incoming())
+        && incoming().id == skillId;
+      allow update: if isAdmin()
+        && isValidId(skillId)
+        && isValidSkill(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'proficiency', 'iconName', 'description'
+        ]);
+      allow delete: if isAdmin() && isValidId(skillId);
+    }
+
+    // Experience
+    match /experience/{expId} {
+      allow get: if isValidId(expId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(expId)
+        && isValidExperience(incoming())
+        && incoming().id == expId;
+      allow update: if isAdmin()
+        && isValidId(expId)
+        && isValidExperience(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'position', 'company', 'description', 'startDate',
+          'endDate', 'current', 'technologies'
+        ]);
+      allow delete: if isAdmin() && isValidId(expId);
+    }
+
+    // Education
+    match /education/{eduId} {
+      allow get: if isValidId(eduId);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidId(eduId)
+        && isValidEducation(incoming())
+        && incoming().id == eduId;
+      allow update: if isAdmin()
+        && isValidId(eduId)
+        && isValidEducation(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'institution', 'degree', 'field', 'startYear',
+          'endYear', 'current', 'description'
+        ]);
+      allow delete: if isAdmin() && isValidId(eduId);
+    }
+
+    // Contact Messages (PII Isolated to Admin Reads/Updates/Deletes)
+    match /messages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().id == messageId
+        && incoming().read == false
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // Admin Allowlist
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

@@ -1,5 +1,11 @@
 import { Skill } from '../types';
-import { DB_PATHS, getDatabaseData, setDatabaseData } from '../firebase/database';
+import {
+  FIRESTORE_PATHS,
+  listFirestoreCollection,
+  setFirestoreDoc,
+  deleteFirestoreDoc,
+  isAuthenticatedAdmin,
+} from '../firebase/database';
 import { INITIAL_SKILLS } from '../data/initialData';
 import { apiGet, apiPost, apiDelete } from './apiService';
 
@@ -23,75 +29,79 @@ function saveLocalSkills(skills: Skill[]): void {
 }
 
 export async function fetchSkills(): Promise<Skill[]> {
-  try {
-    const serverSkills = await apiGet<Skill[]>('/api/skills');
-    if (serverSkills && Array.isArray(serverSkills) && serverSkills.length > 0) {
-      saveLocalSkills(serverSkills);
-      return serverSkills;
-    }
-  } catch (err) {
-    console.warn('Server skills fetch failed:', err);
+  const [fsResult, srvResult] = await Promise.allSettled([
+    listFirestoreCollection<Skill>(FIRESTORE_PATHS.SKILLS, 100),
+    apiGet<Skill[]>('/api/skills'),
+  ]);
+
+  const remote = fsResult.status === 'fulfilled' ? fsResult.value : [];
+  if (remote && remote.length > 0) {
+    saveLocalSkills(remote);
+    return remote;
   }
 
-  try {
-    const remoteData = await getDatabaseData<Record<string, Skill> | Skill[]>(DB_PATHS.SKILLS);
-    if (remoteData) {
-      const list = Array.isArray(remoteData) ? remoteData.filter(Boolean) : Object.values(remoteData);
-      saveLocalSkills(list);
-      return list;
-    }
-  } catch (error) {
-    console.warn('Could not fetch skills from Firebase, falling back to local storage:', error);
+  const serverSkills = srvResult.status === 'fulfilled' ? srvResult.value : null;
+  if (serverSkills && Array.isArray(serverSkills) && serverSkills.length > 0) {
+    saveLocalSkills(serverSkills);
+    return serverSkills;
   }
+
   return getLocalSkills();
 }
 
 export async function saveSkill(skill: Skill): Promise<Skill> {
+  const safeId = skill.id.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
+  const cleanSkill: Skill = { ...skill, id: safeId };
+
   const currentSkills = await fetchSkills();
-  const existingIndex = currentSkills.findIndex((s) => s.id === skill.id);
+  const existingIndex = currentSkills.findIndex((s) => s.id === cleanSkill.id);
 
   let updatedSkills: Skill[];
   if (existingIndex >= 0) {
     updatedSkills = [...currentSkills];
-    updatedSkills[existingIndex] = skill;
+    updatedSkills[existingIndex] = cleanSkill;
   } else {
-    updatedSkills = [...currentSkills, skill];
+    updatedSkills = [...currentSkills, cleanSkill];
   }
 
   saveLocalSkills(updatedSkills);
 
-  try {
-    await apiPost('/api/skills', skill);
-  } catch (err) {
-    console.warn('Server skill save failed:', err);
+  const tasks: Promise<unknown>[] = [
+    apiPost('/api/skills', cleanSkill).catch((err) => console.warn('Server skill save failed:', err)),
+  ];
+
+  if (isAuthenticatedAdmin()) {
+    const payload: Record<string, unknown> = {
+      id: safeId,
+      name: (cleanSkill.name || '').slice(0, 100),
+      category: cleanSkill.category,
+    };
+    if (cleanSkill.proficiency !== undefined) {
+      payload.proficiency = Math.max(0, Math.min(100, Number(cleanSkill.proficiency)));
+    }
+    if (cleanSkill.iconName !== undefined) payload.iconName = cleanSkill.iconName.slice(0, 60);
+    if (cleanSkill.description !== undefined) payload.description = cleanSkill.description.slice(0, 500);
+
+    tasks.push(setFirestoreDoc(FIRESTORE_PATHS.SKILLS, safeId, payload, false));
   }
 
-  try {
-    await setDatabaseData(DB_PATHS.SKILLS, updatedSkills);
-  } catch (err) {
-    console.warn('Firebase set failed for skills, saved locally:', err);
-  }
-
-  return skill;
+  await Promise.all(tasks);
+  return cleanSkill;
 }
 
 export async function deleteSkillById(id: string): Promise<boolean> {
   const currentSkills = await fetchSkills();
   const updatedSkills = currentSkills.filter((s) => s.id !== id);
-
   saveLocalSkills(updatedSkills);
 
-  try {
-    await apiDelete(`/api/skills/${id}`);
-  } catch (err) {
-    console.warn('Server skill delete failed:', err);
+  const tasks: Promise<unknown>[] = [
+    apiDelete(`/api/skills/${id}`).catch((err) => console.warn('Server skill delete failed:', err)),
+  ];
+
+  if (isAuthenticatedAdmin()) {
+    tasks.push(deleteFirestoreDoc(FIRESTORE_PATHS.SKILLS, id));
   }
 
-  try {
-    await setDatabaseData(DB_PATHS.SKILLS, updatedSkills);
-  } catch (err) {
-    console.warn('Firebase delete skill failed, saved locally:', err);
-  }
-
+  await Promise.all(tasks);
   return true;
 }

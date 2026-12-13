@@ -45,7 +45,7 @@ export const Navbar: React.FC = () => {
 
       // Scroll spy for active section indicator
       if (isHomePage) {
-        const sections = ['home', 'about', 'skills', 'projects', 'services', 'contact'];
+        const sections = ['home', 'about', 'skills', 'projects', 'services', 'faq', 'contact'];
         const scrollPosition = window.scrollY + 180;
 
         for (const section of sections) {
@@ -72,6 +72,7 @@ export const Navbar: React.FC = () => {
     { label: 'Skills', href: '#skills', id: 'skills' },
     { label: 'Projects', href: '#projects', id: 'projects' },
     { label: 'Services', href: '#services', id: 'services' },
+    { label: 'FAQ', href: '#faq', id: 'faq' },
     { label: 'Contact', href: '#contact', id: 'contact' },
   ];
 

@@ -69,6 +69,7 @@ export interface ProfileData {
   linkedin: string;
   github: string;
   avatarUrl: string;
+  aboutPicUrl?: string;
   availableForWork: boolean;
   introHighlight: string;
 }

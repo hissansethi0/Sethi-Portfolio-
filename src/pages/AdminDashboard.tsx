@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { 
   LayoutDashboard, FolderGit2, Code2, Briefcase, GraduationCap, 
@@ -20,9 +20,11 @@ import {
 } from '../services/cloudinaryService';
 import { isFirebaseConfigured } from '../firebase/config';
 
+const DEFAULT_ABOUT_PIC = 'https://res.cloudinary.com/dcaomiuls/image/upload/v1793560716/d5uxrx5dqjjnfxv8av3z.jpg';
+
 export const AdminDashboard: React.FC = () => {
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, loginGoogle, logout } = useAuth();
   const { 
     profile, updateProfile, 
     projects, addOrUpdateProject, removeProject, 
@@ -31,7 +33,8 @@ export const AdminDashboard: React.FC = () => {
     education, addOrUpdateEducation, removeEducation, 
     messages, toggleMessageRead, removeMessage, 
     settings, updatePortfolioSettings,
-    refreshAll 
+    refreshAll,
+    syncAllToCloud
   } = usePortfolio();
 
   const [activeTab, setActiveTab] = useState<
@@ -75,6 +78,12 @@ export const AdminDashboard: React.FC = () => {
   const [customPhotoUrl, setCustomPhotoUrl] = useState('');
   const photoFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
+  // About Section Photo Management State
+  const [aboutPhotoUploading, setAboutPhotoUploading] = useState(false);
+  const [aboutPhotoUploadProgress, setAboutPhotoUploadProgress] = useState<number | null>(null);
+  const [customAboutPhotoUrl, setCustomAboutPhotoUrl] = useState('');
+  const aboutPhotoFileInputRef = React.useRef<HTMLInputElement | null>(null);
+
   // Standalone Cloudinary Media Center State
   const [mediaUploading, setMediaUploading] = useState(false);
   const [mediaUploadProgress, setMediaUploadProgress] = useState<number | null>(null);
@@ -82,6 +91,38 @@ export const AdminDashboard: React.FC = () => {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string; url?: string } | null>(null);
   const [isTestingCloudinary, setIsTestingCloudinary] = useState(false);
   const [isBatchMigrating, setIsBatchMigrating] = useState(false);
+  const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+
+  // Local state for Profile text fields so typing doesn't fire DB writes on every keystroke
+  const [profileFormData, setProfileFormData] = useState<ProfileData>(profile);
+  useEffect(() => {
+    setProfileFormData(profile);
+  }, [profile]);
+
+  const handleConnectGoogleAndSync = async () => {
+    setIsSyncingCloud(true);
+    try {
+      await loginGoogle();
+      await syncAllToCloud();
+      showNotification('Connected Google & synced all portfolio data to Cloud Firestore!', 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'Google Cloud Sync failed or was cancelled.', 'error');
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
+  const handlePushToFirestore = async () => {
+    setIsSyncingCloud(true);
+    try {
+      await syncAllToCloud();
+      showNotification('All portfolio data pushed to Cloud Firestore!', 'success');
+    } catch (err: any) {
+      showNotification(err?.message || 'Failed to sync to Cloud Firestore.', 'error');
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
 
   // Direct Cloudinary upload handler for profile photo (never saves base64 in local storage)
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -109,8 +150,7 @@ export const AdminDashboard: React.FC = () => {
         { cloudName: settings.cloudinaryCloudName, uploadPreset: settings.cloudinaryUploadPreset }
       );
 
-      const updated = { ...profile, avatarUrl: res.secure_url };
-      await updateProfile(updated);
+      await updateProfile({ avatarUrl: res.secure_url });
       showNotification('Profile photo uploaded to Cloudinary CDN successfully! No local storage used.', 'success');
     } catch (err: any) {
       console.error('Cloudinary photo upload error:', err);
@@ -138,8 +178,7 @@ export const AdminDashboard: React.FC = () => {
         (percent) => setMigrationProgress(percent),
         { cloudName: settings.cloudinaryCloudName, uploadPreset: settings.cloudinaryUploadPreset }
       );
-      const updated = { ...profile, avatarUrl: res.secure_url };
-      await updateProfile(updated);
+      await updateProfile({ avatarUrl: res.secure_url });
       showNotification('Successfully migrated photo to Cloudinary! Local storage freed.', 'success');
     } catch (err: any) {
       console.error('Migration failed:', err);
@@ -151,8 +190,7 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleResetPhoto = async () => {
-    const updated = { ...profile, avatarUrl: '/assets/hissan-portrait.jpg' };
-    await updateProfile(updated);
+    await updateProfile({ avatarUrl: '/assets/hissan-portrait.jpg' });
     showNotification('Reset photo to default portrait');
   };
 
@@ -161,10 +199,64 @@ export const AdminDashboard: React.FC = () => {
       showNotification('Please enter a valid image URL', 'error');
       return;
     }
-    const updated = { ...profile, avatarUrl: customPhotoUrl.trim() };
-    await updateProfile(updated);
+    await updateProfile({ avatarUrl: customPhotoUrl.trim() });
     showNotification('Applied custom profile photo URL!');
     setCustomPhotoUrl('');
+  };
+
+  // Direct Cloudinary upload handler for About section photo
+  const handleAboutPhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      showNotification('Please select a valid image file (JPEG, PNG, WEBP)', 'error');
+      return;
+    }
+
+    if (file.size > 12 * 1024 * 1024) {
+      showNotification('File exceeds maximum size of 12MB', 'error');
+      return;
+    }
+
+    setAboutPhotoUploading(true);
+    setAboutPhotoUploadProgress(10);
+    showNotification('Uploading About photo directly to Cloudinary...', 'success');
+
+    try {
+      const res = await uploadImageToCloudinary(
+        file, 
+        (percent) => setAboutPhotoUploadProgress(percent),
+        { cloudName: settings.cloudinaryCloudName, uploadPreset: settings.cloudinaryUploadPreset }
+      );
+
+      await updateProfile({ aboutPicUrl: res.secure_url });
+      showNotification('About photo uploaded to Cloudinary successfully! Synced across all devices.', 'success');
+    } catch (err: any) {
+      console.error('Cloudinary About photo upload error:', err);
+      showNotification(err?.message || 'Failed to upload photo to Cloudinary.', 'error');
+    } finally {
+      setAboutPhotoUploading(false);
+      setAboutPhotoUploadProgress(null);
+      if (aboutPhotoFileInputRef.current) {
+        aboutPhotoFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleApplyCustomAboutPhotoUrl = async () => {
+    if (!customAboutPhotoUrl.trim()) {
+      showNotification('Please enter a valid image URL', 'error');
+      return;
+    }
+    await updateProfile({ aboutPicUrl: customAboutPhotoUrl.trim() });
+    showNotification('Applied custom About section photo URL!');
+    setCustomAboutPhotoUrl('');
+  };
+
+  const handleResetAboutPhoto = async () => {
+    await updateProfile({ aboutPicUrl: DEFAULT_ABOUT_PIC });
+    showNotification('Reset About photo to Default Portrait');
   };
 
   // Cloudinary image upload handler for project modal
@@ -242,7 +334,19 @@ export const AdminDashboard: React.FC = () => {
           undefined,
           { cloudName: settings.cloudinaryCloudName, uploadPreset: settings.cloudinaryUploadPreset }
         );
-        await updateProfile({ ...profile, avatarUrl: res.secure_url });
+        await updateProfile({ avatarUrl: res.secure_url });
+        migratedCount++;
+      }
+
+      if (profile.aboutPicUrl && isBase64Image(profile.aboutPicUrl)) {
+        showNotification('Migrating About photo to Cloudinary...', 'success');
+        const res = await uploadDataUrlToCloudinary(
+          profile.aboutPicUrl,
+          'hissan_about_pic.jpg',
+          undefined,
+          { cloudName: settings.cloudinaryCloudName, uploadPreset: settings.cloudinaryUploadPreset }
+        );
+        await updateProfile({ aboutPicUrl: res.secure_url });
         migratedCount++;
       }
 
@@ -537,13 +641,51 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Firebase Status Badge */}
+            {/* Cloud Firestore / Sync Status Badge */}
             <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-xs font-mono">
-              <span className={`w-2 h-2 rounded-full ${isFirebaseConfigured() ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isFirebaseConfigured() && user && !user.isMock
+                    ? 'bg-emerald-400'
+                    : isFirebaseConfigured()
+                    ? 'bg-amber-400'
+                    : 'bg-slate-400'
+                }`}
+              />
               <span className="text-slate-400">
-                {isFirebaseConfigured() ? 'Firebase RTDB Connected' : 'Local Sync Active'}
+                {isFirebaseConfigured() && user && !user.isMock
+                  ? 'Cloud Firestore Live'
+                  : isFirebaseConfigured()
+                  ? 'Local Sandbox Mode'
+                  : 'Local Sync Active'}
               </span>
             </div>
+
+            {isFirebaseConfigured() && user?.isMock && (
+              <button
+                type="button"
+                onClick={handleConnectGoogleAndSync}
+                disabled={isSyncingCloud}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-mono flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                title="Sign in with Google (hissansethi0@gmail.com) to enable instant multi-device Cloud Firestore sync"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>{isSyncingCloud ? 'Syncing...' : 'Sync to Firestore'}</span>
+              </button>
+            )}
+
+            {isFirebaseConfigured() && user && !user.isMock && (
+              <button
+                type="button"
+                onClick={handlePushToFirestore}
+                disabled={isSyncingCloud}
+                className="hidden md:flex px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-mono items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                title="Push current portfolio state to Cloud Firestore"
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>{isSyncingCloud ? 'Pushing...' : 'Push Cloud'}</span>
+              </button>
+            )}
 
             <button
               onClick={() => {
@@ -557,6 +699,24 @@ export const AdminDashboard: React.FC = () => {
             </button>
           </div>
         </header>
+
+        {isFirebaseConfigured() && user?.isMock && (
+          <div className="px-6 pt-4">
+            <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs font-mono flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-amber-200">
+                Signed in via <strong>Local Sandbox</strong> — edits save locally only. Connect Google (<code className="text-white">hissansethi0@gmail.com</code>) so mobile, Netlify, and desktop update live via Cloud Firestore.
+              </div>
+              <button
+                type="button"
+                onClick={handleConnectGoogleAndSync}
+                disabled={isSyncingCloud}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+              >
+                {isSyncingCloud ? 'Connecting...' : 'Connect Google & Sync Cloud'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Global Alert Notification */}
         {statusMessage && (
@@ -744,9 +904,13 @@ export const AdminDashboard: React.FC = () => {
                           </div>
 
                           <button
-                            onClick={() => {
+                            onClick={async () => {
                               setViewingMessage(msg);
-                              toggleMessageRead(msg.id, true);
+                              try {
+                                await toggleMessageRead(msg.id, true);
+                              } catch (err: any) {
+                                showNotification(err?.message || 'Could not update message status.', 'error');
+                              }
                             }}
                             className="text-[11px] font-mono text-emerald-400 hover:underline shrink-0"
                           >
@@ -1148,7 +1312,13 @@ export const AdminDashboard: React.FC = () => {
 
                         <div className="flex items-center gap-2">
                           <button
-                            onClick={() => toggleMessageRead(msg.id, !msg.read)}
+                            onClick={async () => {
+                              try {
+                                await toggleMessageRead(msg.id, !msg.read);
+                              } catch (err: any) {
+                                showNotification(err?.message || 'Could not update message status.', 'error');
+                              }
+                            }}
                             className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-mono"
                           >
                             {msg.read ? 'Mark Unread' : 'Mark Read'}
@@ -1156,8 +1326,12 @@ export const AdminDashboard: React.FC = () => {
                           <button
                             onClick={async () => {
                               if (confirm('Delete this message?')) {
-                                await removeMessage(msg.id);
-                                showNotification('Message deleted');
+                                try {
+                                  await removeMessage(msg.id);
+                                  showNotification('Message deleted');
+                                } catch (err: any) {
+                                  showNotification(err?.message || 'Could not delete message.', 'error');
+                                }
                               }
                             }}
                             className="p-1.5 rounded bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
@@ -1387,9 +1561,8 @@ export const AdminDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        const updated = { ...profile, avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791565425/brafgs9gke3jlztjvwpm.jpg' };
-                        await updateProfile(updated);
-                        showNotification('Switched to Latest Cloudinary Portrait! Synced across all devices.');
+                        await updateProfile({ avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791565425/brafgs9gke3jlztjvwpm.jpg' });
+                        showNotification('Switched Hero portrait to Latest Cloudinary Portrait! Synced across all devices.');
                       }}
                       className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
                         profile.avatarUrl?.includes('brafgs9gke3jlztjvwpm') 
@@ -1411,9 +1584,8 @@ export const AdminDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        const updated = { ...profile, avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564824/elpowimn3utpjfl2skdt.jpg' };
-                        await updateProfile(updated);
-                        showNotification('Switched to Studio Portrait (Cloudinary CDN)!');
+                        await updateProfile({ avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564824/elpowimn3utpjfl2skdt.jpg' });
+                        showNotification('Switched Hero portrait to Studio Portrait (Cloudinary CDN)!');
                       }}
                       className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
                         profile.avatarUrl?.includes('elpowimn3utpjfl2skdt') 
@@ -1435,9 +1607,8 @@ export const AdminDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        const updated = { ...profile, avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564829/rszwagwgvzl8ikfn2thz.jpg' };
-                        await updateProfile(updated);
-                        showNotification('Switched to Modern Sunglasses Portrait (Cloudinary CDN)!');
+                        await updateProfile({ avatarUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564829/rszwagwgvzl8ikfn2thz.jpg' });
+                        showNotification('Switched Hero portrait to Modern Sunglasses Portrait (Cloudinary CDN)!');
                       }}
                       className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
                         profile.avatarUrl?.includes('rszwagwgvzl8ikfn2thz') 
@@ -1459,9 +1630,8 @@ export const AdminDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={async () => {
-                        const updated = { ...profile, avatarUrl: '/assets/hissan-portrait.jpg' };
-                        await updateProfile(updated);
-                        showNotification('Reset to Local Default Portrait!');
+                        await updateProfile({ avatarUrl: '/assets/hissan-portrait.jpg' });
+                        showNotification('Reset Hero portrait to Local Default Portrait!');
                       }}
                       className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
                         profile.avatarUrl === '/assets/hissan-portrait.jpg' 
@@ -1505,10 +1675,264 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
+              {/* ABOUT SECTION PICTURE MANAGEMENT CARD (Distinct from Hero Portrait) */}
+              <div className="p-6 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Camera className="w-4 h-4 text-[#2D8CFF]" />
+                        About Section Picture (Story Portrait)
+                      </h4>
+                      {isCloudinaryUrl(profile.aboutPicUrl || '') ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                          <Cloud className="w-3 h-3" /> Cloudinary CDN Active
+                        </span>
+                      ) : null}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-blue-500/10 text-blue-400 border border-blue-500/20">
+                        <CheckCircle2 className="w-3 h-3" /> Different from Hero Pic
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">
+                      This picture appears in the &quot;About Hissan Sethi&quot; card with text wrapped around it. It can use a separate Cloudinary picture link from your main hero picture.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input 
+                      ref={aboutPhotoFileInputRef}
+                      type="file" 
+                      accept="image/*" 
+                      onChange={handleAboutPhotoFileChange} 
+                      className="hidden" 
+                    />
+                    <button
+                      type="button"
+                      onClick={() => aboutPhotoFileInputRef.current?.click()}
+                      disabled={aboutPhotoUploading}
+                      className="px-4 py-2 rounded-xl bg-[#2D8CFF] hover:bg-[#1683FF] text-white font-bold text-xs flex items-center gap-2 transition shadow-lg shadow-blue-500/20 disabled:opacity-50 cursor-pointer"
+                    >
+                      {aboutPhotoUploading ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Uploading... {aboutPhotoUploadProgress ? `${aboutPhotoUploadProgress}%` : ''}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Cloud className="w-3.5 h-3.5" />
+                          <span>Upload to Cloudinary</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetAboutPhoto}
+                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs flex items-center gap-1.5 transition cursor-pointer"
+                      title="Reset to default Studio Portrait"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                {/* ABOUT PHOTO UPLOAD PROGRESS */}
+                {aboutPhotoUploadProgress !== null && (
+                  <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20 space-y-2">
+                    <div className="flex items-center justify-between text-xs text-blue-400 font-mono">
+                      <span>Uploading to Cloudinary CDN...</span>
+                      <span>{aboutPhotoUploadProgress}%</span>
+                    </div>
+                    <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden">
+                      <div 
+                        className="bg-blue-500 h-full transition-all duration-200" 
+                        style={{ width: `${aboutPhotoUploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* ABOUT PHOTO LIVE PREVIEW & DETAILS */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Live Card View */}
+                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center gap-4">
+                    <div className="relative w-16 h-20 rounded-xl overflow-hidden border border-[#2D8CFF]/50 shrink-0 bg-slate-900 shadow-lg">
+                      <img 
+                        src={profile.aboutPicUrl || DEFAULT_ABOUT_PIC} 
+                        alt="About section portrait" 
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-top"
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = '/assets/hissan-dark-portrait.jpg';
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <span className="text-[10px] font-mono text-[#2D8CFF] uppercase tracking-wider block font-semibold">About Card Portrait</span>
+                      <p className="text-xs text-white font-medium mt-0.5">Floated 3:4 Portrait with Text Wrap</p>
+                      <p className="text-[11px] text-slate-400 mt-0.5">Rendered in the &quot;About Hissan Sethi&quot; card</p>
+                    </div>
+                  </div>
+
+                  {/* Current URL Box */}
+                  <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 flex flex-col justify-center space-y-2">
+                    <div className="text-xs font-mono text-slate-400">Current About Photo Link:</div>
+                    <div className="text-xs font-mono text-emerald-400 truncate select-all">
+                      {profile.aboutPicUrl || DEFAULT_ABOUT_PIC}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = profile.aboutPicUrl || DEFAULT_ABOUT_PIC;
+                        navigator.clipboard.writeText(url);
+                        showNotification('About photo URL copied to clipboard!');
+                      }}
+                      className="self-start px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy URL</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* ABOUT PHOTO PRESET GALLERY */}
+                <div className="space-y-2 pt-2">
+                  <label className="text-xs font-mono text-slate-400 block font-semibold">
+                    Quick Preset Gallery for About Section:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateProfile({ aboutPicUrl: DEFAULT_ABOUT_PIC });
+                        showNotification('Switched About photo to New About Portrait (Cloudinary)!');
+                      }}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
+                        (profile.aboutPicUrl || '').includes('d5uxrx5dqjjnfxv8av3z') || !profile.aboutPicUrl
+                          ? 'border-blue-500 bg-blue-500/10' 
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <img 
+                        src={DEFAULT_ABOUT_PIC} 
+                        alt="About portrait" 
+                        className="w-10 h-10 rounded-lg object-cover object-top border border-slate-700 shrink-0" 
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-white truncate">About Portrait</p>
+                        <p className="text-[10px] text-blue-400 font-mono">Primary Default</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateProfile({ aboutPicUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564824/elpowimn3utpjfl2skdt.jpg' });
+                        showNotification('Switched About photo to Studio Portrait (Cloudinary)!');
+                      }}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
+                        (profile.aboutPicUrl || '').includes('elpowimn3utpjfl2skdt')
+                          ? 'border-blue-500 bg-blue-500/10' 
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <img 
+                        src="https://res.cloudinary.com/dcaomiuls/image/upload/v1791564824/elpowimn3utpjfl2skdt.jpg" 
+                        alt="Studio portrait" 
+                        className="w-10 h-10 rounded-lg object-cover object-top border border-slate-700 shrink-0" 
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-white truncate">Studio Portrait</p>
+                        <p className="text-[10px] text-emerald-400 font-mono">Cloudinary CDN</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateProfile({ aboutPicUrl: 'https://res.cloudinary.com/dcaomiuls/image/upload/v1791564829/rszwagwgvzl8ikfn2thz.jpg' });
+                        showNotification('Switched About photo to Modern Sunglasses Look (Cloudinary)!');
+                      }}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
+                        (profile.aboutPicUrl || '').includes('rszwagwgvzl8ikfn2thz') 
+                          ? 'border-blue-500 bg-blue-500/10' 
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <img 
+                        src="https://res.cloudinary.com/dcaomiuls/image/upload/v1791564829/rszwagwgvzl8ikfn2thz.jpg" 
+                        alt="Sunglasses portrait" 
+                        className="w-10 h-10 rounded-lg object-cover object-top border border-slate-700 shrink-0" 
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-white truncate">Sunglasses Look</p>
+                        <p className="text-[10px] text-purple-400 font-mono">Cloudinary CDN</p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await updateProfile({ aboutPicUrl: '/assets/hissan-dark-portrait.jpg' });
+                        showNotification('Switched About photo to Local Dark Portrait!');
+                      }}
+                      className={`p-3 rounded-xl border text-left flex items-center gap-3 transition cursor-pointer ${
+                        profile.aboutPicUrl === '/assets/hissan-dark-portrait.jpg' 
+                          ? 'border-blue-500 bg-blue-500/10' 
+                          : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                      }`}
+                    >
+                      <img 
+                        src="/assets/hissan-dark-portrait.jpg" 
+                        alt="Local dark portrait" 
+                        className="w-10 h-10 rounded-lg object-cover object-top border border-slate-700 shrink-0" 
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-white truncate">Local Dark</p>
+                        <p className="text-[10px] text-slate-400 font-mono">Asset File</p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* DIRECT URL INPUT FOR ABOUT PHOTO */}
+                <div className="space-y-1.5 pt-2">
+                  <label className="text-xs font-mono text-slate-400 block">Or Enter Direct Image URL for About Section (Cloudinary, Imgur, etc.):</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      placeholder="https://res.cloudinary.com/dcaomiuls/image/upload/..."
+                      value={customAboutPhotoUrl}
+                      onChange={(e) => setCustomAboutPhotoUrl(e.target.value)}
+                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-blue-500 focus:outline-none text-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyCustomAboutPhotoUrl}
+                      disabled={!customAboutPhotoUrl.trim()}
+                      className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-medium text-xs transition disabled:opacity-40 cursor-pointer"
+                    >
+                      Apply About URL
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await updateProfile(profile);
+                  await updateProfile({
+                    name: profileFormData.name,
+                    title: profileFormData.title,
+                    status: profileFormData.status,
+                    location: profileFormData.location,
+                    whatsapp: profileFormData.whatsapp,
+                    email: profileFormData.email,
+                    linkedin: profileFormData.linkedin,
+                    github: profileFormData.github,
+                    introHighlight: profileFormData.introHighlight,
+                    bio: profileFormData.bio,
+                    philosophy: profileFormData.philosophy,
+                  });
                   showNotification('Profile updated successfully!');
                 }}
                 className="p-6 rounded-2xl bg-slate-900/50 border border-slate-800 space-y-4"
@@ -1518,8 +1942,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">Full Name</label>
                     <input
                       type="text"
-                      value={profile.name}
-                      onChange={(e) => updateProfile({ ...profile, name: e.target.value })}
+                      value={profileFormData.name}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, name: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1528,8 +1952,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">Professional Title</label>
                     <input
                       type="text"
-                      value={profile.title}
-                      onChange={(e) => updateProfile({ ...profile, title: e.target.value })}
+                      value={profileFormData.title}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, title: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1538,8 +1962,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">Status</label>
                     <input
                       type="text"
-                      value={profile.status}
-                      onChange={(e) => updateProfile({ ...profile, status: e.target.value })}
+                      value={profileFormData.status}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, status: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1548,8 +1972,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">Location</label>
                     <input
                       type="text"
-                      value={profile.location}
-                      onChange={(e) => updateProfile({ ...profile, location: e.target.value })}
+                      value={profileFormData.location}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, location: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1558,8 +1982,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">WhatsApp Number</label>
                     <input
                       type="text"
-                      value={profile.whatsapp}
-                      onChange={(e) => updateProfile({ ...profile, whatsapp: e.target.value })}
+                      value={profileFormData.whatsapp}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, whatsapp: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1568,8 +1992,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">Email Placeholder / Contact</label>
                     <input
                       type="text"
-                      value={profile.email}
-                      onChange={(e) => updateProfile({ ...profile, email: e.target.value })}
+                      value={profileFormData.email}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, email: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1578,8 +2002,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">LinkedIn URL</label>
                     <input
                       type="text"
-                      value={profile.linkedin}
-                      onChange={(e) => updateProfile({ ...profile, linkedin: e.target.value })}
+                      value={profileFormData.linkedin}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, linkedin: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1588,8 +2012,8 @@ export const AdminDashboard: React.FC = () => {
                     <label className="text-xs font-mono text-slate-400">GitHub URL</label>
                     <input
                       type="text"
-                      value={profile.github}
-                      onChange={(e) => updateProfile({ ...profile, github: e.target.value })}
+                      value={profileFormData.github}
+                      onChange={(e) => setProfileFormData((prev) => ({ ...prev, github: e.target.value }))}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono focus:border-emerald-500 focus:outline-none"
                     />
                   </div>
@@ -1599,8 +2023,8 @@ export const AdminDashboard: React.FC = () => {
                   <label className="text-xs font-mono text-slate-400">Intro Highlight</label>
                   <input
                     type="text"
-                    value={profile.introHighlight}
-                    onChange={(e) => updateProfile({ ...profile, introHighlight: e.target.value })}
+                    value={profileFormData.introHighlight}
+                    onChange={(e) => setProfileFormData((prev) => ({ ...prev, introHighlight: e.target.value }))}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
@@ -1609,8 +2033,8 @@ export const AdminDashboard: React.FC = () => {
                   <label className="text-xs font-mono text-slate-400">Biography</label>
                   <textarea
                     rows={4}
-                    value={profile.bio}
-                    onChange={(e) => updateProfile({ ...profile, bio: e.target.value })}
+                    value={profileFormData.bio}
+                    onChange={(e) => setProfileFormData((prev) => ({ ...prev, bio: e.target.value }))}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
@@ -1619,15 +2043,15 @@ export const AdminDashboard: React.FC = () => {
                   <label className="text-xs font-mono text-slate-400">Philosophy</label>
                   <textarea
                     rows={2}
-                    value={profile.philosophy}
-                    onChange={(e) => updateProfile({ ...profile, philosophy: e.target.value })}
+                    value={profileFormData.philosophy}
+                    onChange={(e) => setProfileFormData((prev) => ({ ...prev, philosophy: e.target.value }))}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs font-mono hover:bg-emerald-400 transition-colors"
+                  className="px-6 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs font-mono hover:bg-emerald-400 transition-colors cursor-pointer"
                 >
                   Save Profile Changes
                 </button>
@@ -1869,13 +2293,24 @@ export const AdminDashboard: React.FC = () => {
                       <button
                         type="button"
                         onClick={async () => {
-                          await updateProfile({ ...profile, avatarUrl: lastUploadedMedia.secure_url });
-                          showNotification('Profile avatar updated to Cloudinary URL!');
+                          await updateProfile({ avatarUrl: lastUploadedMedia.secure_url });
+                          showNotification('Hero portrait updated to Cloudinary URL!');
                         }}
                         className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold font-mono flex items-center gap-1 shrink-0 cursor-pointer"
                       >
                         <User className="w-3.5 h-3.5" />
                         <span>Set as Avatar</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await updateProfile({ aboutPicUrl: lastUploadedMedia.secure_url });
+                          showNotification('About section portrait updated to Cloudinary URL!');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-blue-500 hover:bg-blue-400 text-white text-xs font-bold font-mono flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5" />
+                        <span>Set as About Pic</span>
                       </button>
                     </div>
                   </div>

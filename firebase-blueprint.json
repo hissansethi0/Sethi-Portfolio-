@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "ProfileData": {
+      "title": "ProfileData",
+      "description": "Public developer profile, bio, social links, and portrait URLs for the portfolio.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "title": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 80 },
+        "location": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 2000 },
+        "philosophy": { "type": "string", "maxLength": 1000 },
+        "email": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "linkedin": { "type": "string", "maxLength": 300 },
+        "github": { "type": "string", "maxLength": 300 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "aboutPicUrl": { "type": "string", "maxLength": 1000 },
+        "availableForWork": { "type": "boolean" },
+        "introHighlight": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "title",
+        "status",
+        "location",
+        "bio",
+        "philosophy",
+        "email",
+        "whatsapp",
+        "linkedin",
+        "github",
+        "avatarUrl",
+        "availableForWork",
+        "introHighlight"
+      ]
+    },
+    "PortfolioSettings": {
+      "title": "PortfolioSettings",
+      "description": "Global display and Cloudinary upload preset settings for the portfolio.",
+      "type": "object",
+      "properties": {
+        "allowDirectMessages": { "type": "boolean" },
+        "displayFeaturedOnlyByDefault": { "type": "boolean" },
+        "cloudinaryCloudName": { "type": "string", "maxLength": 100 },
+        "cloudinaryUploadPreset": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "allowDirectMessages",
+        "displayFeaturedOnlyByDefault",
+        "cloudinaryCloudName",
+        "cloudinaryUploadPreset"
+      ]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Portfolio project showcase item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 150 },
+        "subtitle": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "longDescription": { "type": "string", "maxLength": 5000 },
+        "image": { "type": "string", "maxLength": 1000 },
+        "technologies": { "type": "array" },
+        "category": { "type": "string", "maxLength": 80 },
+        "liveUrl": { "type": "string", "maxLength": 500 },
+        "githubUrl": { "type": "string", "maxLength": 500 },
+        "featured": { "type": "boolean" },
+        "order": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "screenshots": { "type": "array" },
+        "features": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "image",
+        "technologies",
+        "category",
+        "liveUrl",
+        "githubUrl",
+        "featured",
+        "order",
+        "createdAt"
+      ]
+    },
+    "Skill": {
+      "title": "Skill",
+      "description": "Technical skill entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 100 },
+        "category": {
+          "type": "string",
+          "enum": ["Frontend", "Backend", "Database", "Tools", "Deployment", "Other"]
+        },
+        "proficiency": { "type": "number" },
+        "iconName": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "name", "category"]
+    },
+    "Experience": {
+      "title": "Experience",
+      "description": "Work or developer experience entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "position": { "type": "string", "maxLength": 150 },
+        "company": { "type": "string", "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "startDate": { "type": "string", "maxLength": 60 },
+        "endDate": { "type": "string", "maxLength": 60 },
+        "current": { "type": "boolean" },
+        "technologies": { "type": "array" }
+      },
+      "required": ["id", "position", "company", "description", "startDate", "endDate", "current", "technologies"]
+    },
+    "Education": {
+      "title": "Education",
+      "description": "Academic degree or certification entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "institution": { "type": "string", "maxLength": 200 },
+        "degree": { "type": "string", "maxLength": 150 },
+        "field": { "type": "string", "maxLength": 150 },
+        "startYear": { "type": "string", "maxLength": 20 },
+        "endYear": { "type": "string", "maxLength": 20 },
+        "current": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 1000 }
+      },
+      "required": ["id", "institution", "degree", "field", "startYear", "endYear", "current"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Visitor contact inquiry containing PII restricted strictly to admin reads.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 3000 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "email", "subject", "message", "read", "createdAt"]
+    },
+    "AdminUserRecord": {
+      "title": "AdminUserRecord",
+      "description": "Trusted administrator UID allowlist document.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["email", "role"]
+    }
+  },
+  "firestore": {
+    "/portfolio/profile": {
+      "schema": { "$ref": "#/entities/ProfileData" },
+      "description": "Singleton document containing public portfolio profile and portrait URLs."
+    },
+    "/portfolio/settings": {
+      "schema": { "$ref": "#/entities/PortfolioSettings" },
+      "description": "Singleton document containing portfolio display and Cloudinary preset configuration."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Portfolio project showcase documents."
+    },
+    "/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/Skill" },
+      "description": "Technical skills displayed on the portfolio."
+    },
+    "/experience/{expId}": {
+      "schema": { "$ref": "#/entities/Experience" },
+      "description": "Experience timeline items."
+    },
+    "/education/{eduId}": {
+      "schema": { "$ref": "#/entities/Education" },
+      "description": "Education timeline items."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Visitor contact messages (create allowed publicly, read/update/delete strictly admin-only for PII protection)."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUserRecord" },
+      "description": "Admin role verification documents."
+    }
+  }
+}

@@ -1,5 +1,11 @@
 import { Project } from '../types';
-import { DB_PATHS, getDatabaseData, setDatabaseData } from '../firebase/database';
+import {
+  FIRESTORE_PATHS,
+  listFirestoreCollection,
+  setFirestoreDoc,
+  deleteFirestoreDoc,
+  isAuthenticatedAdmin,
+} from '../firebase/database';
 import { INITIAL_PROJECTS } from '../data/initialData';
 import { apiGet, apiPost, apiDelete } from './apiService';
 
@@ -22,31 +28,49 @@ function saveLocalProjects(projects: Project[]): void {
   localStorage.setItem(LOCAL_PROJECTS_KEY, JSON.stringify(projects));
 }
 
+function sanitizeProjectForFirestore(project: Project, safeId: string): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    title: (project.title || 'Untitled Project').slice(0, 150),
+    description: (project.description || '').slice(0, 1500),
+    image: (project.image || '').slice(0, 1000),
+    technologies: (project.technologies || []).slice(0, 30).map((t) => String(t)),
+    category: (project.category || 'Web Application').slice(0, 80),
+    liveUrl: (project.liveUrl || '').slice(0, 500),
+    githubUrl: (project.githubUrl || '').slice(0, 500),
+    featured: Boolean(project.featured),
+    order: typeof project.order === 'number' ? project.order : 99,
+    createdAt: (project.createdAt || new Date().toISOString().slice(0, 10)).slice(0, 40),
+  };
+  if (project.subtitle !== undefined) payload.subtitle = project.subtitle.slice(0, 200);
+  if (project.longDescription !== undefined) payload.longDescription = project.longDescription.slice(0, 5000);
+  if (project.screenshots !== undefined) {
+    payload.screenshots = project.screenshots.slice(0, 10).map((s) => String(s));
+  }
+  if (project.features !== undefined) {
+    payload.features = project.features.slice(0, 20).map((f) => String(f));
+  }
+  return payload;
+}
+
 export async function fetchProjects(): Promise<Project[]> {
-  // 1. Try server endpoint first for instant multi-device sync
-  try {
-    const serverProjects = await apiGet<Project[]>('/api/projects');
-    if (serverProjects && Array.isArray(serverProjects) && serverProjects.length > 0) {
-      saveLocalProjects(serverProjects);
-      return serverProjects;
-    }
-  } catch (err) {
-    console.warn('Server projects fetch failed:', err);
+  const [fsResult, srvResult] = await Promise.allSettled([
+    listFirestoreCollection<Project>(FIRESTORE_PATHS.PROJECTS, 50, 'order', 'asc'),
+    apiGet<Project[]>('/api/projects'),
+  ]);
+
+  const remote = fsResult.status === 'fulfilled' ? fsResult.value : [];
+  if (remote && remote.length > 0) {
+    saveLocalProjects(remote);
+    return remote;
   }
 
-  // 2. Try Firebase
-  try {
-    const remoteData = await getDatabaseData<Record<string, Project> | Project[]>(DB_PATHS.PROJECTS);
-    if (remoteData) {
-      const list = Array.isArray(remoteData) ? remoteData.filter(Boolean) : Object.values(remoteData);
-      saveLocalProjects(list);
-      return list;
-    }
-  } catch (error) {
-    console.warn('Could not fetch projects from Firebase, falling back to local storage:', error);
+  const serverProjects = srvResult.status === 'fulfilled' ? srvResult.value : null;
+  if (serverProjects && Array.isArray(serverProjects) && serverProjects.length > 0) {
+    saveLocalProjects(serverProjects);
+    return serverProjects;
   }
 
-  // 3. Fallback to LocalStorage
   return getLocalProjects();
 }
 
@@ -56,54 +80,47 @@ export async function fetchProjectById(id: string): Promise<Project | null> {
 }
 
 export async function saveProject(project: Project): Promise<Project> {
+  const safeId = project.id.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 128);
+  const cleanProject: Project = { ...project, id: safeId };
+
   const currentProjects = await fetchProjects();
-  const existingIndex = currentProjects.findIndex((p) => p.id === project.id);
+  const existingIndex = currentProjects.findIndex((p) => p.id === cleanProject.id);
 
   let updatedProjects: Project[];
   if (existingIndex >= 0) {
     updatedProjects = [...currentProjects];
-    updatedProjects[existingIndex] = project;
+    updatedProjects[existingIndex] = cleanProject;
   } else {
-    updatedProjects = [project, ...currentProjects];
+    updatedProjects = [cleanProject, ...currentProjects];
   }
 
-  // Update local cache
   saveLocalProjects(updatedProjects);
 
-  // Update on persistent server
-  try {
-    await apiPost('/api/projects', project);
-  } catch (err) {
-    console.warn('Server project save failed:', err);
+  const tasks: Promise<unknown>[] = [
+    apiPost('/api/projects', cleanProject).catch((err) => console.warn('Server project save failed:', err)),
+  ];
+
+  if (isAuthenticatedAdmin()) {
+    tasks.push(setFirestoreDoc(FIRESTORE_PATHS.PROJECTS, safeId, sanitizeProjectForFirestore(cleanProject, safeId), true));
   }
 
-  // Update in Firebase Realtime Database
-  try {
-    await setDatabaseData(DB_PATHS.PROJECTS, updatedProjects);
-  } catch (err) {
-    console.warn('Firebase set failed, saved locally:', err);
-  }
-
-  return project;
+  await Promise.all(tasks);
+  return cleanProject;
 }
 
 export async function deleteProjectById(id: string): Promise<boolean> {
   const currentProjects = await fetchProjects();
   const updatedProjects = currentProjects.filter((p) => p.id !== id);
-
   saveLocalProjects(updatedProjects);
 
-  try {
-    await apiDelete(`/api/projects/${id}`);
-  } catch (err) {
-    console.warn('Server project delete failed:', err);
+  const tasks: Promise<unknown>[] = [
+    apiDelete(`/api/projects/${id}`).catch((err) => console.warn('Server project delete failed:', err)),
+  ];
+
+  if (isAuthenticatedAdmin()) {
+    tasks.push(deleteFirestoreDoc(FIRESTORE_PATHS.PROJECTS, id));
   }
 
-  try {
-    await setDatabaseData(DB_PATHS.PROJECTS, updatedProjects);
-  } catch (err) {
-    console.warn('Firebase delete failed, saved locally:', err);
-  }
-
+  await Promise.all(tasks);
   return true;
 }

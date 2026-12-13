@@ -1,97 +1,61 @@
-import type { FirebaseApp } from 'firebase/app';
-import type { Auth } from 'firebase/auth';
-import type { Database } from 'firebase/database';
+import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, type Auth } from 'firebase/auth';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+  type Firestore,
+} from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 
-/**
- * =========================================================================
- * FIREBASE CONFIGURATION SECTION
- * =========================================================================
- * 
- * INSERT YOUR FIREBASE CONFIGURATION HERE:
- * 
- * You can either:
- * 1. Insert your keys directly into the firebaseConfig object below, OR
- * 2. Set the corresponding VITE_FIREBASE_* environment variables in your .env file.
- * 
- * To obtain your configuration:
- * - Go to https://console.firebase.google.com/
- * - Select project "portfolio-15c32" (or your project)
- * - Project Settings -> General -> Your Apps -> Web App
- * - Copy and paste your keys into the blank quotes below.
- */
-
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || "",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "portfolio-15c32.firebaseapp.com",
-  databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL || "https://portfolio-15c32-default-rtdb.firebaseio.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "portfolio-15c32",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "portfolio-15c32.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "990200514914",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "",
-  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || ""
-};
-
-/**
- * Helper to check whether Firebase credentials are provided.
- */
 export const isFirebaseConfigured = (): boolean => {
   return Boolean(
-    firebaseConfig.apiKey && 
-    firebaseConfig.apiKey.trim() !== '' && 
-    firebaseConfig.databaseURL &&
-    firebaseConfig.databaseURL.trim() !== ''
+    firebaseConfig &&
+      firebaseConfig.apiKey &&
+      firebaseConfig.apiKey.trim() !== '' &&
+      firebaseConfig.projectId &&
+      firebaseConfig.firestoreDatabaseId
   );
 };
 
-let app: FirebaseApp | null = null;
-let auth: Auth | null = null;
-let database: Database | null = null;
+export const app: FirebaseApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+export const auth: Auth = getAuth(app);
 
-export async function getFirebaseApp(): Promise<FirebaseApp | null> {
-  if (!isFirebaseConfigured()) return null;
-  if (!app) {
-    try {
-      const { initializeApp, getApps, getApp } = await import('firebase/app');
-      app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-    } catch (err) {
-      console.warn('Firebase app initialization failed:', err);
-      return null;
-    }
-  }
-  return app;
+let firestoreInstance: Firestore;
+try {
+  // Enable persistent multi-tab IndexedDB cache for instant 0ms reads across reloads
+  firestoreInstance = initializeFirestore(
+    app,
+    {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  // Fallback if Firestore was already initialized in this runtime
+  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 }
 
-export async function getFirebaseAuth(): Promise<Auth | null> {
-  if (!isFirebaseConfigured()) return null;
-  const firebaseApp = await getFirebaseApp();
-  if (!firebaseApp) return null;
-  if (!auth) {
-    try {
-      const { getAuth } = await import('firebase/auth');
-      auth = getAuth(firebaseApp);
-    } catch (err) {
-      console.warn('Firebase auth initialization failed:', err);
-      return null;
+export const db: Firestore = firestoreInstance;
+
+// Validate connection to Firestore on startup
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
     }
   }
-  return auth;
 }
 
-export async function getFirebaseDatabase(): Promise<Database | null> {
-  if (!isFirebaseConfigured()) return null;
-  const firebaseApp = await getFirebaseApp();
-  if (!firebaseApp) return null;
-  if (!database) {
-    try {
-      const { getDatabase } = await import('firebase/database');
-      database = getDatabase(firebaseApp);
-    } catch (err) {
-      console.warn('Firebase database initialization failed:', err);
-      return null;
-    }
-  }
-  return database;
+if (typeof window !== 'undefined') {
+  testConnection();
 }
 
-export { app, auth, database, firebaseConfig };
+export { firebaseConfig };

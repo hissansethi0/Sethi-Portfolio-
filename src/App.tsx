@@ -3,6 +3,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider } from './context/AuthContext';
 import { PortfolioProvider } from './context/PortfolioContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Home } from './pages/Home';
 
 // Lazy load non-critical and administrative routes for lightning-fast initial page load
@@ -18,37 +19,39 @@ const PageFallback: React.FC = () => (
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <PortfolioProvider>
-        <Router>
-          <Suspense fallback={<PageFallback />}>
-            <Routes>
-              {/* Public Home Route */}
-              <Route path="/" element={<Home />} />
+    <ErrorBoundary>
+      <AuthProvider>
+        <PortfolioProvider>
+          <Router>
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
+                {/* Public Home Route */}
+                <Route path="/" element={<Home />} />
 
-              {/* Individual Project Details */}
-              <Route path="/project/:id" element={<ProjectDetails />} />
+                {/* Individual Project Details */}
+                <Route path="/project/:id" element={<ProjectDetails />} />
 
-              {/* Admin Authentication */}
-              <Route path="/admin/login" element={<AdminLogin />} />
+                {/* Admin Authentication */}
+                <Route path="/admin/login" element={<AdminLogin />} />
 
-              {/* Protected Admin Control Suite */}
-              <Route
-                path="/admin/dashboard"
-                element={
-                  <ProtectedRoute>
-                    <AdminDashboard />
-                  </ProtectedRoute>
-                }
-              />
+                {/* Protected Admin Control Suite */}
+                <Route
+                  path="/admin/dashboard"
+                  element={
+                    <ProtectedRoute>
+                      <AdminDashboard />
+                    </ProtectedRoute>
+                  }
+                />
 
-              {/* Catch-all redirect */}
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </Suspense>
-        </Router>
-      </PortfolioProvider>
-    </AuthProvider>
+                {/* Catch-all redirect */}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </Router>
+        </PortfolioProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 };
 

@@ -8,6 +8,7 @@ import { Projects } from '../components/Projects';
 import { Services } from '../components/Services';
 import { Experience } from '../components/Experience';
 import { Education } from '../components/Education';
+import { FAQ } from '../components/FAQ';
 import { Contact } from '../components/Contact';
 import { Footer } from '../components/Footer';
 import { scrollToSection } from '../utils/navigation';
@@ -35,6 +36,7 @@ export const Home: React.FC = () => {
         <Services />
         <Experience />
         <Education />
+        <FAQ />
         <Contact />
       </main>
       <Footer />
